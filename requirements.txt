@@ -1,0 +1,13 @@
+# Versions the harness was checked against (the skipper relies on Qwen2 internals of transformers 4.51.x)
+transformers==4.51.3
+torch
+pandas
+numpy
+matplotlib
+rouge-score
+langdetect
+immutabledict
+termcolor
+colorama
+nltk
+absl-py

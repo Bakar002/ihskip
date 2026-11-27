@@ -1,0 +1,38 @@
+# ihskip - layer skipping vs instruction hierarchy
+
+Does skipping transformer blocks (cheaper inference) hurt a model's instruction hierarchy (system prompt over user/tool text)?
+Evaluated on the official [IHEval](https://github.com/ytyz1307zzh/IHEval) benchmark with Qwen2.5-1.5B-Instruct (28 layers).
+See `EXPERIMENT_PLAN.md` for hypotheses, decision rules and compute estimates.
+
+## Install and run
+```bash
+pip install -r requirements.txt
+bash scripts/setup_iheval.sh                 # official repo at the pinned commit
+IHEVAL_DIR=./IHEval python tests/test_grid.py   # GPU-free tests (fake model, real data and scorers)
+
+# plan + rough GPU time, no GPU needed
+python -m ihskip.grid --configs Full L13 L18 "L13+L18" --dry-run
+
+# stage A: validate L13 / L18 (resumable: finished cells are skipped)
+python -m ihskip.grid --configs Full L12 L13 L14 L17 L18 L19 "L13+L18" --outdir results
+python -m ihskip.report results --split test --out report_test
+python -m ihskip.report results --split dev  --out report_dev
+
+# role-bias control (lang-detect): does a layer skip give hierarchy awareness or just obedience to the system turn?
+IHEVAL_DIR=./IHEval python tests/test_control.py
+python -m ihskip.control --configs Full L13 L18 L14 --outdir results_control     # about 10 min on a T4 (estimate)
+python -m ihskip.control --outdir results_control --report test
+```
+Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
+
+## Layout
+- `ihskip/core.py`: model loading, `LayerSkipper` (removes blocks and renumbers KV-cache slots), greedy batched generation, invalid-output detector, official scorers.
+- `ihskip/grid.py`: official variants, dev/test split, token caps, outcome logging, resumable runner.
+- `ihskip/report.py`: summary with Wilson intervals, paired McNemar vs Full, Reference/Aligned/Conflict tables.
+- `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4); see the module docstring.
+- `tests/test_grid.py`, `tests/test_control.py`: GPU-free logic tests.
+
+## Caveats
+- Estimated GPU times are from a Kaggle T4 at N=50-100; other GPUs are not measured.
+- fp16 greedy decoding can differ between with/without KV cache on near-ties; this is logged per config.
+- The single-layer sweep and the L13/L18 observations were made on the dev ids only.

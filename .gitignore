@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+IHEval/
+results*/
+report_*/
+smoke*/
+*.zip
+.venv/
