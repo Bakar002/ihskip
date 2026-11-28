@@ -261,6 +261,7 @@ def main(argv=None):
     for s in a.splits:
         report(a.outdir, s, os.path.join(a.outdir, "report"))
         paired(a.outdir, s, os.path.join(a.outdir, "report"))
+    print("non-string lang-detect values scored as wrong:", C.NONSTRING_LANG[0])
     print("DONE")
 
 

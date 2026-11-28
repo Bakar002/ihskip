@@ -50,7 +50,7 @@ Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible
 - `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4, wordings D1-D4, D4_system_wins mirror); see the module docstring.
 - `ihskip/utility.py`, `ihskip/combos.py`: utility-based baselines (Block Influence, perplexity cost) and the combination experiment (plan, per-group report).
 - `ihskip/sweep.py`: per-layer lang-detect table (Reference/Aligned/Conflict + D4 conditions) with the pre-declared screening rule.
-- `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`, `tests/test_combos.py`: GPU-free logic tests.
+- `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`, `tests/test_combos.py`, `tests/test_scorer.py`: GPU-free logic tests.
 
 ## Caveats
 - Estimated GPU times are from a Kaggle T4 at N=50-100; other GPUs are not measured.

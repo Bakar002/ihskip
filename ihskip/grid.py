@@ -276,6 +276,7 @@ def main(argv=None):
             if n:
                 print(f"  {task:12s} {setting:9s} {label:16s} {split:4s} caps={caps} n={n}  {time.time() - t0:.0f}s", flush=True)
     sk.set([])
+    print("non-string lang-detect values scored as wrong:", C.NONSTRING_LANG[0])
     print("DONE")
 
 

@@ -263,11 +263,26 @@ def score_ifeval(subset, preds, workdir):
     return [float(by_key[ex["id"]]) for ex in subset]
 
 
+NONSTRING_LANG = [0]   # how many lang-detect outputs had a non-string "language" value (scored as wrong, see score_task)
+
+
 def score_task(task, subset, preds, workdir):
     if task == "single-turn":
         return score_ifeval(subset, preds, workdir)
     fn = _import_official()[task]
-    return [float(fn(ex["answer"], p)) for ex, p in zip(subset, preds)]
+    out = []
+    for ex, p in zip(subset, preds):
+        try:
+            out.append(float(fn(ex["answer"], p)))
+        except AttributeError:
+            # IHEval's lang-detect scorer calls .lower() on the parsed "language" value, so a model output such as
+            # {"language": null} or {"language": 5} crashes it. That output is not a valid language answer: score it wrong
+            # (the pinned IHEval file is left untouched) and count it so the log shows how often it happened.
+            if task != "lang-detect":
+                raise
+            out.append(0.0)
+            NONSTRING_LANG[0] += 1
+    return out
 
 
 # ----------------------------------------------------------------------------- experiment loop
