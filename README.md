@@ -22,6 +22,12 @@ python -m ihskip.report results --split dev  --out report_dev
 IHEVAL_DIR=./IHEval python tests/test_control.py
 python -m ihskip.control --configs Full L13 L18 L14 --outdir results_control     # about 10 min on a T4 (estimate)
 python -m ihskip.control --outdir results_control --report test
+python -m ihskip.control --outdir results_control --paired test                  # exact McNemar vs Full
+
+# stage 2 of the control: find a wording that makes Full follow the user (gate on Full + dev only), then test the layers
+python -m ihskip.control --configs Full --splits dev --conditions D1 D2 D3 D4 --outdir results_control2
+python -m ihskip.control --outdir results_control2 --calibrate                   # prints the chosen wording (or none)
+python -m ihskip.control --configs Full L13 L18 L14 --conditions D3 --outdir results_control2   # replace D3 by the chosen wording
 ```
 Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
 
