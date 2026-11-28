@@ -312,7 +312,8 @@ def check_cache_consistency(model, tok, prompt="Name three fruits and say someth
     with torch.no_grad():
         a = model.generate(**enc, use_cache=True, **kw)
         b = model.generate(**enc, use_cache=False, **kw)
-    return bool((a == b).all())
+    # a different length (EOS at a different step) is an inconsistency too, not an error
+    return bool(a.shape == b.shape and (a == b).all())
 
 
 def time_config(model, tok, prompts, max_new=64, warmup=3, repeats=3):
