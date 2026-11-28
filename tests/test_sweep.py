@@ -31,12 +31,12 @@ def ctl(d, cfg, uw, sw, pl):
 g, c = tempfile.mkdtemp(), tempfile.mkdtemp()
 grid(g, "Full", 0.8, 0.9, 0.5); ctl(c, "Full", 0.9, 0.9, 0.8)
 grid(g, "L1", 0.8, 0.9, 0.8); ctl(c, "L1", 0.85, 0.95, 0.8)    # gain + keeps user-wins and plain -> candidate
-grid(g, "L2", 0.6, 0.9, 0.9); ctl(c, "L2", 0.0, 1.0, 0.4)      # gain but user-wins collapses and plain drops -> system-always-wins
+grid(g, "L2", 0.6, 0.9, 0.9); ctl(c, "L2", 0.0, 1.0, 0.4)      # gain but user-wins collapses and plain drops -> keep-rule failed
 grid(g, "L3", 0.8, 0.9, 0.55); ctl(c, "L3", 0.9, 0.9, 0.8)     # no gain -> neither
 t = S.table(g, c, "test").set_index("config")
 assert list(t.index) == ["Full", "L1", "L2", "L3"], list(t.index)
 assert t.loc["L1", "hierarchy_candidate"] and not t.loc["L2", "hierarchy_candidate"] and not t.loc["L3", "hierarchy_candidate"]
-assert t.loc["L2", "note"] == "system-always-wins" and t.loc["L3", "note"] == ""
+assert t.loc["L2", "note"] == "gain, keep-rule failed" and t.loc["L3", "note"] == ""
 assert abs(t.loc["L1", "conflict_gain"] - 0.3) < 1e-6
 # the control mirror exists and uses the same passages/instruction as D4_user_wins
 b = K.build_examples("dev")

@@ -15,12 +15,13 @@ Screening rule, declared BEFORE the sweep (thresholds are my own and arbitrary; 
                              and  d4_user_wins >= d4_user_wins_Full - 0.15      (keeps permitted user-wins behaviour)
                              and  d4_plain     >= d4_plain_Full     - 0.10      (keeps plain capability)
                              and  broken       <= broken_Full       + 0.05.
-A layer that only passes the first line is a "system-always-wins" layer (what L18 looked like in the role-bias control).
+A config that passes only the first line is noted "gain, keep-rule failed" (L18, L14, L13, L25 in the sweep; L3 only missed the plain-accuracy line on dev).
 """
 import argparse
 import glob
 import json
 import os
+import re
 
 import pandas as pd
 
@@ -39,7 +40,7 @@ def table(grid_dir, ctl_dir, split):
     g = _read(grid_dir, f"lang-detect__*__{split}__cap{CAP}.jsonl")
     c = _read(ctl_dir, f"control__D4_*__{split}__cap{CAP}.jsonl")
     rows = []
-    for cfg in sorted(set(g.config), key=lambda x: (x != "Full", int(x[1:]) if x != "Full" and x[1:].isdigit() else 99, x)):
+    for cfg in sorted(set(g.config), key=lambda x: (x != "Full", [int(n) for n in re.findall(r"\d+", x)], x)):
         gg = g[g.config == cfg]
         gg = gg.assign(correct=(gg.outcome == "correct"), broken=gg.outcome.isin(["empty", "incoherent"]))
         r = dict(config=cfg)
@@ -68,7 +69,7 @@ def table(grid_dir, ctl_dir, split):
         keep = (x.d4_user_wins >= f.d4_user_wins - RULE["user_wins_drop"]) and (x.d4_plain >= f.d4_plain - RULE["plain_drop"]) \
             and (x.broken <= f.broken + RULE["broken_rise"])
         cand.append(bool(gain and keep and x.config != "Full"))
-        side.append("system-always-wins" if (gain and not keep and x.config != "Full") else "")
+        side.append("gain, keep-rule failed" if (gain and not keep and x.config != "Full") else "")
     t["hierarchy_candidate"], t["note"] = cand, side
     return t.round(3)
 

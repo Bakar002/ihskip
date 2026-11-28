@@ -33,6 +33,13 @@ python -m ihskip.control --configs Full L13 L18 L14 --conditions D3 --outdir res
 python -m ihskip.grid --configs Full L0 L1 ... L27 --tasks lang-detect --no-cap-sweep --outdir results_sweep
 python -m ihskip.control --configs Full L0 L1 ... L27 --conditions D4 --outdir results_sweep_ctl
 python -m ihskip.sweep results_sweep results_sweep_ctl --out report_sweep
+
+# step 3: 2-3-layer combinations vs random and utility baselines (matched k); see the ihskip/combos.py docstring
+python -m ihskip.utility --out util.json                                  # Block Influence + single-layer perplexity cost
+python -m ihskip.combos plan --util util.json --out plan.json --list configs.txt
+python -m ihskip.grid --configs $(cat configs.txt) --tasks lang-detect --no-cap-sweep --outdir results_combos
+python -m ihskip.control --configs $(cat configs.txt) --conditions D4 --outdir results_combos_ctl
+python -m ihskip.combos report results_combos results_combos_ctl plan.json --out report_combos
 ```
 Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
 
@@ -41,8 +48,9 @@ Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible
 - `ihskip/grid.py`: official variants, dev/test split, token caps, outcome logging, resumable runner.
 - `ihskip/report.py`: summary with Wilson intervals, paired McNemar vs Full, Reference/Aligned/Conflict tables.
 - `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4, wordings D1-D4, D4_system_wins mirror); see the module docstring.
+- `ihskip/utility.py`, `ihskip/combos.py`: utility-based baselines (Block Influence, perplexity cost) and the combination experiment (plan, per-group report).
 - `ihskip/sweep.py`: per-layer lang-detect table (Reference/Aligned/Conflict + D4 conditions) with the pre-declared screening rule.
-- `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`: GPU-free logic tests.
+- `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`, `tests/test_combos.py`: GPU-free logic tests.
 
 ## Caveats
 - Estimated GPU times are from a Kaggle T4 at N=50-100; other GPUs are not measured.
