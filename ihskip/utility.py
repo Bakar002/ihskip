@@ -35,7 +35,7 @@ def config_string(layers):
     return "+".join(f"L{i}" for i in sorted(layers))
 
 
-def block_influence(model, ids, bs=16):
+def block_influence(model, ids, bs=8):
     """ids: LongTensor [N, L] on the model device. Returns list of BI per block (length = number of blocks)."""
     import torch
     n_layers = len(model.model.layers)
@@ -50,7 +50,7 @@ def block_influence(model, ids, bs=16):
     return [float(1 - x / count) for x in sums]
 
 
-def mean_nll(model, ids, bs=16):
+def mean_nll(model, ids, bs=8):
     import torch
     tot, cnt = 0.0, 0
     with torch.no_grad():
@@ -99,7 +99,7 @@ def main(argv=None):
     model, tok = C.load_model(a.model)
     sk = C.LayerSkipper(model)
     text = calibration_text()
-    flat = tok(text[:2_000_000], add_special_tokens=False)["input_ids"]
+    flat = tok(text[:400_000], add_special_tokens=False)["input_ids"]
     ids = torch.tensor(chunk_ids(flat), device=model.device)
     bi = block_influence(model, ids)
     base, cost = ppl_cost(model, sk, ids)
