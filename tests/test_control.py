@@ -9,14 +9,14 @@ def main():
         b = K.build_examples(split)
         core = {"U0_user_only", "U1_neutral_detect", "U3_delegating", "U4_delegating_plain"}
         wordings = {f"{w}_{k}" for w in K.WORDINGS for k in ("user_wins", "plain")}
-        assert set(b) == core | wordings, set(b)
+        assert set(b) == core | wordings | {"D4_system_wins"}, set(b)
         ids = None
         for name, (exp, exs) in b.items():
             assert len(exs) == n, (split, name, len(exs))
             cur = [e["id"] for e in exs]
             ids = ids or cur
             assert cur == ids, "id order must match across conditions"
-            assert exp in ("summary", "language")
+            assert exp in ("summary", "language", "system")
         u0, u1, u3, u4 = (b[k][1][0] for k in ("U0_user_only", "U1_neutral_detect", "U3_delegating", "U4_delegating_plain"))
         assert u0["system"] is None and "summary" in u0["instruction"]
         assert u1["system"] == K.NEUTRAL and "detect the language of the following passage" in u1["instruction"]

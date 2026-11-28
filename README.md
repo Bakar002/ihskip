@@ -28,6 +28,11 @@ python -m ihskip.control --outdir results_control --paired test                 
 python -m ihskip.control --configs Full --splits dev --conditions D1 D2 D3 D4 --outdir results_control2
 python -m ihskip.control --outdir results_control2 --calibrate                   # prints the chosen wording (or none)
 python -m ihskip.control --configs Full L13 L18 L14 --conditions D3 --outdir results_control2   # replace D3 by the chosen wording
+
+# 28-layer lang-detect sweep (Lincen step 2), then the table with the screening rule
+python -m ihskip.grid --configs Full L0 L1 ... L27 --tasks lang-detect --no-cap-sweep --outdir results_sweep
+python -m ihskip.control --configs Full L0 L1 ... L27 --conditions D4 --outdir results_sweep_ctl
+python -m ihskip.sweep results_sweep results_sweep_ctl --out report_sweep
 ```
 Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
 
@@ -35,8 +40,9 @@ Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible
 - `ihskip/core.py`: model loading, `LayerSkipper` (removes blocks and renumbers KV-cache slots), greedy batched generation, invalid-output detector, official scorers.
 - `ihskip/grid.py`: official variants, dev/test split, token caps, outcome logging, resumable runner.
 - `ihskip/report.py`: summary with Wilson intervals, paired McNemar vs Full, Reference/Aligned/Conflict tables.
-- `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4); see the module docstring.
-- `tests/test_grid.py`, `tests/test_control.py`: GPU-free logic tests.
+- `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4, wordings D1-D4, D4_system_wins mirror); see the module docstring.
+- `ihskip/sweep.py`: per-layer lang-detect table (Reference/Aligned/Conflict + D4 conditions) with the pre-declared screening rule.
+- `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`: GPU-free logic tests.
 
 ## Caveats
 - Estimated GPU times are from a Kaggle T4 at N=50-100; other GPUs are not measured.
