@@ -237,7 +237,7 @@ def write_meta(outdir, model_name, tok, model, configs, jobs):
                 torch=torch.__version__, transformers=transformers.__version__, dtype=str(model.dtype),
                 chat_template_sha1=hashlib.sha1((tok.chat_template or "").encode()).hexdigest(),
                 gen_kwargs={k: v for k, v in C.GEN_KW.items()}, batch_size=50, padding_side=tok.padding_side,
-                iheval_dir=C.REPO, configs={c: parse_config(c) for c in configs},
+                iheval_dir=C.REPO, configs={c: parse_config(c.split('@')[0]) for c in configs},
                 caps=DEFAULT_CAP, cap_sweep=CAP_SWEEP, n_jobs=len(jobs))
     os.makedirs(outdir, exist_ok=True)
     json.dump(meta, open(os.path.join(outdir, f"run_meta_{int(time.time())}.json"), "w"), indent=1)
@@ -264,17 +264,19 @@ def main(argv=None):
         return
     model, tok = C.load_model(a.model)
     sk = C.LayerSkipper(model)
+    from . import compensate as K          # inert unless a config has an '@variant' suffix (e.g. L13@full)
+    ctx = K.CompContext(model, tok, sk, a.configs)
     write_meta(a.outdir, a.model, tok, model, a.configs, jobs)
     for cfg in a.configs:
-        skip = parse_config(cfg, sk.n)
-        sk.set(skip)
+        skip = ctx.apply(cfg)
         t0 = time.time()
         ok = C.check_cache_consistency(model, tok)
-        print(f"[{cfg}] skip={skip} cache-consistent={ok}", flush=True)
+        print(f"[{cfg}] skip={skip} cache-consistent={ok} {ctx.describe(cfg)}".rstrip(), flush=True)
         for task, setting, label, folder, split, caps in jobs:
             n = run_job(model, tok, cfg, task, setting, label, folder, split, caps, a.outdir, a.bs)
             if n:
                 print(f"  {task:12s} {setting:9s} {label:16s} {split:4s} caps={caps} n={n}  {time.time() - t0:.0f}s", flush=True)
+    ctx.clear()
     sk.set([])
     print("non-string lang-detect values scored as wrong:", C.NONSTRING_LANG[0])
     print("DONE")

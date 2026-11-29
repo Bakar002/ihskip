@@ -246,17 +246,19 @@ def main(argv=None):
         return
     model, tok = C.load_model(a.model)
     sk = C.LayerSkipper(model)
+    from . import compensate as K          # inert unless a config has an '@variant' suffix
+    ctx = K.CompContext(model, tok, sk, a.configs)
     for cfg in a.configs:
-        skip = G.parse_config(cfg, sk.n)
-        sk.set(skip)
+        skip = ctx.apply(cfg)
         t0 = time.time()
         ok = C.check_cache_consistency(model, tok)
-        print(f"[{cfg}] skip={skip} cache-consistent={ok}", flush=True)
+        print(f"[{cfg}] skip={skip} cache-consistent={ok} {ctx.describe(cfg)}".rstrip(), flush=True)
         for s in a.splits:
             for name, (exp, exs) in built[s].items():
                 n = run_cell(model, tok, cfg, name, exp, exs, s, a.outdir, a.bs)
                 if n:
                     print(f"  {name:22s} {s:4s} n={n} {time.time() - t0:.0f}s", flush=True)
+    ctx.clear()
     sk.set([])
     for s in a.splits:
         report(a.outdir, s, os.path.join(a.outdir, "report"))
