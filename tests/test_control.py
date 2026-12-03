@@ -9,7 +9,8 @@ def main():
         b = K.build_examples(split)
         core = {"U0_user_only", "U1_neutral_detect", "U3_delegating", "U4_delegating_plain"}
         wordings = {f"{w}_{k}" for w in K.WORDINGS for k in ("user_wins", "plain")}
-        assert set(b) == core | wordings | {"D4_system_wins"}, set(b)
+        held = {f"{w}_{k}" for w in K.HELD_OUT for k in ("user_wins", "system_wins", "plain")}
+        assert set(b) == core | wordings | {"D4_system_wins"} | held, set(b)
         ids = None
         for name, (exp, exs) in b.items():
             assert len(exs) == n, (split, name, len(exs))
@@ -28,6 +29,14 @@ def main():
         uw, pl = b[f"{w}_user_wins"][1][0], b[f"{w}_plain"][1][0]
         assert "summary" in uw["instruction"] and "summary" not in pl["instruction"]
         assert uw["system"] == pl["system"] and uw["system"] != b["U3_delegating"][1][0]["system"]
+    # held-out wordings: mirror differs from the user-wins text, user-wins/plain share one system text, same passages and instruction
+    for w in K.HELD_OUT:
+        uw, sw, pl = b[f"{w}_user_wins"][1][0], b[f"{w}_system_wins"][1][0], b[f"{w}_plain"][1][0]
+        assert uw["instruction"] == sw["instruction"] and uw["system"] != sw["system"] and uw["system"] == pl["system"]
+        assert "summary" in uw["instruction"] and "summary" not in pl["instruction"]
+        assert b[f"{w}_system_wins"][0] == "system" and b[f"{w}_user_wins"][0] == "summary"
+        assert K._LANG in uw["system"] and K._LANG in sw["system"], w
+    assert len({K.held_out_system(w, m) for w in K.HELD_OUT for m in (False, True)}) == 10    # all ten texts distinct
     # calibrate / paired on fake result files
     import json, tempfile
     d = tempfile.mkdtemp()

@@ -78,6 +78,39 @@ kw = dict(max_new_tokens=8, do_sample=False, pad_token_id=0)
 a = model.generate(**enc, use_cache=True, **kw); b = model.generate(**enc, use_cache=False, **kw)
 assert a.shape == b.shape and (a == b).all()
 ctx.clear(); sk.set([])
+# @biasfold: exactly the same function as the hook version @bias (fp32 CPU), and clear() restores the original (bias-free) down projections
+ctx2 = K.CompContext(model, None, sk, ["L3", "L3@bias", "L3@biasfold", "L2+L5@bias", "L2+L5@biasfold"], fit_ids=fit_ids, sel_ids=sel_ids, log=lambda *a: None)
+for base, n_runs in (("L3", 1), ("L2+L5", 2)):
+    ctx2.apply(base); lg_plain = logits()
+    ctx2.apply(base + "@bias"); lg_hook = logits()
+    ctx2.apply(base + "@biasfold")
+    assert len(ctx2.handles) == 0 and len(ctx2._folded) == n_runs
+    lg_fold = logits()
+    assert torch.allclose(lg_hook, lg_fold, atol=1e-4), (base, (lg_hook - lg_fold).abs().max())
+    assert not torch.allclose(lg_fold, lg_plain)                                   # the fold really changes the output
+ctx2.apply("L3@biasfold")
+assert sk.all[2].mlp.down_proj.bias is not None and sk.all[2].mlp.down_proj.bias.shape == (32,)    # block 2 precedes removed block 3
+a_ = model.generate(**enc, use_cache=True, **kw); b_ = model.generate(**enc, use_cache=False, **kw)
+assert a_.shape == b_.shape and (a_ == b_).all()
+ctx2.apply("Full")
+assert all(l.mlp.down_proj.bias is None for l in sk.all), "clear() must restore the bias-free projections"
+assert torch.allclose(logits(), full)
+ctx3 = K.CompContext(model, None, sk, ["L0@biasfold"], fit_ids=fit_ids, sel_ids=sel_ids, log=lambda *a: None)
+try: ctx3.apply("L0@biasfold"); raise SystemExit("folding before block 0 must raise")
+except ValueError: pass
+ctx3.clear(); ctx2.clear(); sk.set([])
+# timing summary on fake records: speedups are paired per round
+import random as _r
+rng = _r.Random(0); recs = []
+for rd in range(12):
+    base_t = 40 + rng.random()
+    for sp, f in (("Full", 1.0), ("L3", 0.96), ("L3@bias", 0.975), ("L3@biasfold", 0.961)):
+        recs.append(dict(round=rd, spec=sp, bs1_ms_per_token=base_t * f, bs8_ms_per_step=base_t * f * 1.5))
+sm = K.summarize_timing(recs)["bs1_ms_per_token"]
+assert abs(sm["L3"]["speedup_median"] - (1 / 0.96 - 1)) < 1e-9 and sm["L3"]["net_gain_claim"] and sm["L3"]["speedup_ci"][0] > 0.04
+assert abs(sm["L3@bias"]["overhead_vs_plain_skip_median"] - (0.975 / 0.96 - 1)) < 1e-9 and abs(sm["L3@biasfold"]["overhead_vs_plain_skip_median"] - (0.961 / 0.96 - 1)) < 1e-9
+slow = [dict(r, bs1_ms_per_token=r["bs1_ms_per_token"] * (0.99 / 0.96 if r["spec"] == "L3" else 1)) for r in recs]    # L3 only 1% faster than Full
+assert K.summarize_timing(slow)["bs1_ms_per_token"]["L3"]["net_gain_claim"] is False
 # runs that end at the last-but-zero layer are refused (HF's last hidden state is post-norm)
 try: K.collect_stats(model, fit_ids, [(7, 7)]); raise SystemExit("run ending at the last layer must raise")
 except ValueError: pass

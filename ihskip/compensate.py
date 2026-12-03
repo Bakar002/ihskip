@@ -13,6 +13,11 @@ Usage:
   python -m ihskip.compensate plan                                 # config list for grid/control
   python -m ihskip.compensate fit --configs L13@full ... --out comp_fit.json [--timing]
   python -m ihskip.compensate report results_comp results_comp_ctl --out report_comp
+  python -m ihskip.compensate timing --out timing.json              # repeated paired latency + biasfold equivalence (replication, 2026-12-03)
+
+Extra variant  @biasfold  (replication step): the same constant shift as @bias, but folded into the bias of the down projection of the kept
+block just before each removed run (that block ends with  h + (down_proj(x) + c) ), so it costs no extra operation. Mathematically
+identical to @bias (my derivation, unit-tested); the behavioural numbers use the hook version @bias, @biasfold is for latency.
 """
 import argparse
 import json
@@ -20,6 +25,7 @@ import os
 
 BASES = ("L3", "L13", "L14", "L18", "L25", "L3+L25")
 VARIANTS = ("bias", "lr64", "full")
+ALL_VARIANTS = VARIANTS + ("biasfold",)
 C0_GRID = (1e-4, 1e-3, 1e-2, 1e-1)
 RANK = 64
 FIT_CHARS, SEL_CHARS = (400_000, 800_000), (800_000, 900_000)
@@ -39,8 +45,8 @@ def split_config(spec):
     if "@" not in spec:
         return spec, None
     base, var = spec.split("@", 1)
-    if var not in VARIANTS:
-        raise ValueError(f"unknown compensation variant {var!r} in {spec!r}; use one of {VARIANTS}")
+    if var not in ALL_VARIANTS:
+        raise ValueError(f"unknown compensation variant {var!r} in {spec!r}; use one of {ALL_VARIANTS}")
     return base, var
 
 
@@ -138,6 +144,7 @@ class CompContext:
     def __init__(self, model, tok, sk, specs, fit_ids=None, sel_ids=None, log=print):
         self.model, self.tok, self.sk, self.log = model, tok, sk, log
         self.handles, self.fitlog, self._W, self._chosen, self._corr = [], {}, {}, {}, {}
+        self._folded = []     # (down_proj module, previous bias) for @biasfold, restored by clear()
         wanted = [split_config(s) for s in specs]
         self.active = any(v for _, v in wanted)
         if not self.active:
@@ -167,6 +174,19 @@ class CompContext:
         for h in self.handles:
             h.remove()
         self.handles = []
+        for mod, old in reversed(self._folded):
+            mod.bias = old
+        self._folded = []
+
+    def _fold(self, corrs):
+        """Constant shift c before block b+1 == bias c on down_proj of the kept block a-1 (the run [a..b] is maximal, so a-1 is kept)."""
+        import torch
+        for (a, b), m in corrs.items():
+            if a < 1:
+                raise ValueError(f"run {(a, b)}: nothing before block {a} to fold the bias into")
+            mod = self.sk.all[a - 1].mlp.down_proj
+            self._folded.append((mod, mod.bias))
+            mod.bias = torch.nn.Parameter(m.c.clone() if mod.bias is None else mod.bias + m.c, requires_grad=False)
 
     def _install(self, corrs):
         for (a, b), m in corrs.items():
@@ -226,7 +246,9 @@ class CompContext:
         skip = G.parse_config(base, self.sk.n)
         self.clear()
         self.sk.set(skip)
-        if var:
+        if var == "biasfold":
+            self._fold(self.corrections(base, "bias"))
+        elif var:
             self._install(self.corrections(base, var))
         return skip
 
@@ -236,7 +258,7 @@ class CompContext:
             return ""
         block = sum(p.numel() for p in self.sk.all[0].parameters())
         total = sum(p.numel() for p in self.model.parameters())
-        n = self.fitlog[base]["added_params"][var]
+        n = self.fitlog[base]["added_params"]["bias" if var == "biasfold" else var]
         return f"compensation={var} c0={self._chosen[base]:g} added_params={n} ({100 * n / block:.1f}% of one block, {100 * n / total:.2f}% of the model)"
 
 
@@ -262,6 +284,110 @@ def fit_main(a):
 
 
 # ----------------------------------------------------------------------------- report
+# ----------------------------------------------------------------------------- repeated latency (replication step 3)
+TIMING_SPECS = ("Full", "L3", "L3@bias", "L3@biasfold")
+N_NEW = 64
+
+
+def boot_median_ci(x, n=10000, seed=0):
+    import random
+    import statistics
+    rng = random.Random(seed)
+    meds = sorted(statistics.median(rng.choices(x, k=len(x))) for _ in range(n))
+    return meds[int(0.025 * n)], meds[int(0.975 * n) - 1]
+
+
+def summarize_timing(records, specs=TIMING_SPECS, base="Full"):
+    """records: [dict(round, spec, bs1_ms_per_token, bs8_ms_per_step)] -> per spec medians/IQR and per-round paired speedups vs `base`
+    (speedup = time_base / time_spec - 1, so +0.03 means 3% faster). Also hook-vs-plain-skip and fold-vs-plain-skip overhead."""
+    import statistics
+    by = {}
+    for r in records:
+        by.setdefault(r["round"], {})[r["spec"]] = r
+    rounds = sorted(by)
+    out = {}
+    for key in ("bs1_ms_per_token", "bs8_ms_per_step"):
+        res = {}
+        for sp in specs:
+            xs = [by[r][sp][key] for r in rounds if sp in by[r]]
+            q = statistics.quantiles(xs, n=4) if len(xs) >= 2 else [xs[0]] * 3
+            res[sp] = dict(median=statistics.median(xs), q1=q[0], q3=q[2], n=len(xs))
+            if sp != base:
+                sp_x = [by[r][base][key] / by[r][sp][key] - 1 for r in rounds if sp in by[r] and base in by[r]]
+                lo, hi = boot_median_ci(sp_x)
+                res[sp].update(speedup_median=statistics.median(sp_x), speedup_ci=[lo, hi],
+                               net_gain_claim=bool(lo > 0 and statistics.median(sp_x) >= 0.02))
+        for sp, ref in (("L3@bias", "L3"), ("L3@biasfold", "L3")):
+            if sp in specs and ref in specs:
+                ov = [by[r][sp][key] / by[r][ref][key] - 1 for r in rounds if sp in by[r] and ref in by[r]]
+                lo, hi = boot_median_ci(ov)
+                res[sp]["overhead_vs_plain_skip_median"] = statistics.median(ov)
+                res[sp]["overhead_vs_plain_skip_ci"] = [lo, hi]
+        out[key] = res
+    return out
+
+
+def timing_main(a):
+    import random
+    import subprocess
+    import time
+    import torch
+    from . import core as C, grid as G
+    model, tok = C.load_model(a.model)
+    sk = C.LayerSkipper(model)
+    specs = list(TIMING_SPECS)
+    ctx = CompContext(model, tok, sk, specs)
+    exs = G.get_examples("lang-detect", "reference", "default", "dev")[:10]
+    prompts = [C.build_prompt(tok, ex) for ex in exs]
+    kw = dict(min_new_tokens=N_NEW, max_new_tokens=N_NEW, pad_token_id=tok.pad_token_id, **C.GEN_KW)
+
+    def gen(batch):
+        enc = tok(batch, return_tensors="pt", padding=True).to(model.device)
+        torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        out = model.generate(**enc, **kw)
+        torch.cuda.synchronize()
+        return time.perf_counter() - t0, out[:, enc["input_ids"].shape[1]:], enc
+
+    # equivalence of the hook version and the folded version on 8 dev prompts
+    eq = {}
+    for sp in ("L3@bias", "L3@biasfold"):
+        ctx.apply(sp)
+        _, toks, enc = gen(prompts[:8])
+        with torch.no_grad():
+            logit = model(**enc).logits[:, -1].float().cpu()
+        eq[sp] = (toks.cpu(), logit)
+    same = [bool((eq["L3@bias"][0][i] == eq["L3@biasfold"][0][i]).all()) for i in range(8)]
+    equiv = dict(max_abs_logit_diff=float((eq["L3@bias"][1] - eq["L3@biasfold"][1]).abs().max()), identical_continuations=sum(same), n=8)
+    print("equivalence hook vs fold:", equiv, flush=True)
+    records = []
+    for r in range(a.warmup + a.rounds):
+        order = specs[:]
+        random.Random(a.seed + r).shuffle(order)
+        for sp in order:
+            ctx.apply(sp)
+            t1 = sum(gen([p])[0] for p in prompts)
+            t8 = gen(prompts[:8])[0]
+            if r >= a.warmup:
+                records.append(dict(round=r - a.warmup, spec=sp, bs1_ms_per_token=1000 * t1 / (len(prompts) * N_NEW), bs8_ms_per_step=1000 * t8 / N_NEW))
+        if r == 0 or r == a.warmup + a.rounds - 1:
+            try:
+                print("nvidia-smi", subprocess.run(["nvidia-smi", "--query-gpu=clocks.sm,clocks.mem,temperature.gpu,utilization.gpu", "--format=csv,noheader"],
+                                                   capture_output=True, text=True, timeout=20).stdout.strip(), flush=True)
+            except Exception as e:  # noqa: BLE001
+                print("nvidia-smi unavailable:", repr(e)[:100])
+        print(f"round {r} done", flush=True)
+    ctx.clear()
+    sk.set([])
+    res = dict(equivalence=equiv, summary=summarize_timing(records), records=records, n_new_tokens=N_NEW, warmup=a.warmup, rounds=a.rounds)
+    json.dump(res, open(a.out, "w"), indent=1)
+    for key, tab in res["summary"].items():
+        print(key)
+        for sp, v in tab.items():
+            print(" ", sp, {k: (round(x, 4) if isinstance(x, float) else x) for k, x in v.items()})
+    print("wrote", a.out)
+
+
 def _exact_mcnemar(b, c):
     from .control import _mcnemar
     return _mcnemar(b, c)
@@ -338,6 +464,12 @@ def main(argv=None):
     f.add_argument("--out", default="comp_fit.json")
     f.add_argument("--timing", action="store_true")
     f.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
+    t = sub.add_parser("timing")
+    t.add_argument("--out", default="timing.json")
+    t.add_argument("--rounds", type=int, default=12)
+    t.add_argument("--warmup", type=int, default=2)
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     r = sub.add_parser("report")
     r.add_argument("grid_dir")
     r.add_argument("ctl_dir")
@@ -347,6 +479,8 @@ def main(argv=None):
         print(" ".join(plan_configs()))
     elif a.cmd == "fit":
         fit_main(a)
+    elif a.cmd == "timing":
+        timing_main(a)
     else:
         report(a.grid_dir, a.ctl_dir, a.out)
 
