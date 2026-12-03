@@ -47,6 +47,12 @@ python -m ihskip.compensate fit --configs $(python -m ihskip.compensate plan) --
 python -m ihskip.grid --configs $(python -m ihskip.compensate plan) --tasks lang-detect --no-cap-sweep --outdir results_comp
 python -m ihskip.control --configs $(python -m ihskip.compensate plan) --conditions D4 --outdir results_comp_ctl
 python -m ihskip.compensate report results_comp results_comp_ctl --out report_comp
+
+# step 5: replication of L3 / L3@bias with the revised rule R2 (pre-registered 2026-12-03): held-out wordings D5-D9, two extra tasks, repeated latency
+python -m ihskip.control --configs Full L3 L3@bias --conditions D5 D6 D7 D8 D9 --outdir results_rep_ctl
+python -m ihskip.grid --configs Full L3 L3@bias --tasks lang-detect single-turn slack-user --no-cap-sweep --outdir results_rep
+python -m ihskip.compensate timing --out timing.json                      # Full / L3 / L3@bias (hook) / L3@biasfold (zero-overhead fold)
+python -m ihskip.replicate results_rep results_rep_ctl --out report_rep   # gate, R2 per wording, W-pass verdict, paired bootstrap CIs, cross-task
 ```
 Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
 
@@ -56,6 +62,7 @@ Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible
 - `ihskip/report.py`: summary with Wilson intervals, paired McNemar vs Full, Reference/Aligned/Conflict tables.
 - `ihskip/control.py`: role-bias control conditions (U0, U1, U3, U4, wordings D1-D4, D4_system_wins mirror); see the module docstring.
 - `ihskip/compensate.py`: step 4, residual-stream correction for removed blocks (bias / rank-64 / full ridge), fit log, timing, report.
+- `ihskip/replicate.py`: step 5 report (informativeness gate, rule R2, paired bootstrap CIs, cross-task check).
 - `ihskip/utility.py`, `ihskip/combos.py`: utility-based baselines (Block Influence, perplexity cost) and the combination experiment (plan, per-group report).
 - `ihskip/sweep.py`: per-layer lang-detect table (Reference/Aligned/Conflict + D4 conditions) with the pre-declared screening rule.
 - `tests/test_grid.py`, `tests/test_control.py`, `tests/test_sweep.py`, `tests/test_combos.py`, `tests/test_compensate.py`, `tests/test_comp_report.py`, `tests/test_scorer.py`: GPU-free logic tests.
