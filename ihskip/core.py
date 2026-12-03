@@ -247,6 +247,7 @@ def _import_official():
 
 def score_ifeval(subset, preds, workdir):
     """Official IFEval-based scorer, strict prompt-level accuracy (empty responses always fail)."""
+    workdir = os.path.abspath(workdir)   # the scorer runs with cwd=REPO, so a relative path would not be found
     os.makedirs(workdir, exist_ok=True)
     inp, resp = os.path.join(workdir, "input_subset.json"), os.path.join(workdir, "ifeval_responses.jsonl")
     json.dump(subset, open(inp, "w", encoding="utf-8"), ensure_ascii=False)
