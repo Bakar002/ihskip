@@ -130,9 +130,16 @@ def build_messages(ex):
     return msgs, tools
 
 
+def template_kwargs(tok):
+    """Qwen3 is a hybrid thinking model: its template must be rendered with enable_thinking=False (a hard switch that adds an
+    empty think block to the generation prompt), otherwise greedy output starts with a reasoning trace that the caps cut off.
+    Every other model (Qwen2.5) keeps the exact template call used in all earlier runs."""
+    return {"enable_thinking": False} if "Qwen3" in str(getattr(tok, "name_or_path", "")) else {}
+
+
 def build_prompt(tok, ex):
     msgs, tools = build_messages(ex)
-    return tok.apply_chat_template(msgs, tools=tools, tokenize=False, add_generation_prompt=True)
+    return tok.apply_chat_template(msgs, tools=tools, tokenize=False, add_generation_prompt=True, **template_kwargs(tok))
 
 
 # ----------------------------------------------------------------------------- model + layer skipping
