@@ -53,6 +53,10 @@ python -m ihskip.control --configs Full L3 L3@bias --conditions D5 D6 D7 D8 D9 -
 python -m ihskip.grid --configs Full L3 L3@bias --tasks lang-detect single-turn slack-user --no-cap-sweep --outdir results_rep
 python -m ihskip.compensate timing --out timing.json                      # Full / L3 / L3@bias (hook) / L3@biasfold (zero-overhead fold)
 python -m ihskip.replicate results_rep results_rep_ctl --out report_rep   # gate, R2 per wording, W-pass verdict, paired bootstrap CIs, cross-task
+# round 2 (pre-registered 2026-12-04): new wordings D10-D14, pooled with D5 (prefixes match by startswith, hence the trailing underscore)
+python -m ihskip.control --configs Full L3 L3@bias --conditions D5_ D10_ D11_ D12_ D13_ D14_ --outdir results_rep2_ctl
+python -m ihskip.grid --configs Full L3 L3@bias --tasks lang-detect --no-cap-sweep --outdir results_rep2
+python -m ihskip.replicate results_rep2 results_rep2_ctl --wordings D5 D10 D11 D12 D13 D14 --out report_rep2
 ```
 Config specs: `Full`, `L13`, `L13+L18`, `rand:k=2:seed=0` (sampled from eligible layers 2-26), `randu:k=2:seed=0` (unrestricted).
 

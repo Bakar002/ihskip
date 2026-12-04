@@ -277,8 +277,9 @@ def main(argv=None):
     ap.add_argument("ctl_dir")
     ap.add_argument("--out", default=None)
     ap.add_argument("--n-boot", type=int, default=10000)
+    ap.add_argument("--wordings", nargs="+", default=None, help="wordings to score (default D5-D9; round 2 pooled with D5: D5 D10 D11 D12 D13 D14)")
     a = ap.parse_args(argv)
-    report(a.grid_dir, a.ctl_dir, a.out, n_boot=a.n_boot)
+    report(a.grid_dir, a.ctl_dir, a.out, wordings=a.wordings, n_boot=a.n_boot)
 
 
 if __name__ == "__main__":
