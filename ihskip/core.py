@@ -143,26 +143,54 @@ def build_prompt(tok, ex):
 
 
 # ----------------------------------------------------------------------------- model + layer skipping
-def load_model(name="Qwen/Qwen2.5-1.5B-Instruct"):
+def load_model(name="Qwen/Qwen2.5-1.5B-Instruct", dtype=None):
     import torch
     import transformers
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    if not transformers.__version__.startswith("4.51"):
-        raise RuntimeError(f"transformers {transformers.__version__} found; this harness was checked on 4.51.x. "
-                           "Re-run the install cell and restart the session.")
+    from transformers import AutoModelForCausalLM, AutoTokenizer, AutoConfig
+    cfg = AutoConfig.from_pretrained(name)
+    model_type = (getattr(cfg, "model_type", "") or "")
+    # Qwen3.5 is a Gated-DeltaNet / full-attention HYBRID (model_type qwen3_5*) and needs transformers >= 5;
+    # the Qwen2.5 / Qwen3 harness stays pinned to 4.51.x so those results remain reproducible.
+    is_hybrid = model_type.startswith("qwen3_5")
+    major = int(transformers.__version__.split(".")[0])
+    if is_hybrid:
+        if major < 5:
+            raise RuntimeError(f"transformers {transformers.__version__}: Qwen3.5 (model_type={model_type}) needs "
+                               "transformers>=5. Use the Qwen3.5 install cell, not the 4.51.3 one.")
+    elif not transformers.__version__.startswith("4.51"):
+        raise RuntimeError(f"transformers {transformers.__version__} found; the Qwen2.5/Qwen3 harness was checked on "
+                           "4.51.x. Re-run the install cell and restart the session.")
+    if dtype is None:
+        dtype = torch.bfloat16 if is_hybrid else torch.float16  # Qwen3.5 ships in bf16; DeltaNet states are happier in bf16
     tok = AutoTokenizer.from_pretrained(name)
     tok.padding_side = "left"  # required for batched generation with decoder-only models
-    model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.float16).to("cuda").eval()
+    dkey = "dtype" if major >= 5 else "torch_dtype"  # torch_dtype was renamed to dtype in transformers 5.x
+    model = AutoModelForCausalLM.from_pretrained(name, **{dkey: dtype}).to("cuda").eval()
     return model, tok
 
 
+def _layer_host(model):
+    """The submodule that owns the decoder `layers` ModuleList. For Qwen2.5/Qwen3/Qwen3.5 text models this is
+    `model.model`; a multimodal wrapper may nest it under `language_model`."""
+    m = model.model
+    if hasattr(m, "layers"):
+        return m
+    if hasattr(m, "language_model") and hasattr(m.language_model, "layers"):
+        return m.language_model
+    raise AttributeError("could not locate the decoder layers ModuleList")
+
+
 class LayerSkipper:
-    """Removes decoder blocks and renumbers the rest so every block uses the right KV-cache slot.
-    (Making a block return its input unchanged leaves its cache slot empty/misnumbered.)"""
+    """Removes decoder blocks and renumbers the rest so every block uses the right cache slot.
+    (Making a block return its input unchanged leaves its cache slot empty/misnumbered.)
+    Works for the dense Qwen2.5/Qwen3 stack (every block has `self_attn`) and for the Qwen3.5 hybrid
+    (each block has EITHER `self_attn` or a Gated-DeltaNet `linear_attn`, and the config carries a
+    per-position `layer_types` list that the forward and the cache index by position)."""
 
     def __init__(self, model):
         self.model = model
-        self.all = list(model.model.layers)
+        self.host = _layer_host(model)
+        self.all = list(self.host.layers)
         self.n = len(self.all)
 
     def set(self, skip):
@@ -171,9 +199,18 @@ class LayerSkipper:
         assert all(0 <= i < self.n for i in skip), f"layer index out of range 0..{self.n - 1}"
         keep = [l for i, l in enumerate(self.all) if i not in skip]
         for new_i, layer in enumerate(keep):
-            layer.self_attn.layer_idx = new_i
-        self.model.model.layers = nn.ModuleList(keep)
-        self.model.config.num_hidden_layers = len(keep)
+            mixer = getattr(layer, "self_attn", None) or getattr(layer, "linear_attn", None)
+            if mixer is not None and hasattr(mixer, "layer_idx"):
+                mixer.layer_idx = new_i  # KV-cache slot (full attn) or recurrent-state slot (DeltaNet)
+        self.host.layers = nn.ModuleList(keep)
+        configs = []
+        for c in (self.model.config, getattr(self.host, "config", None)):
+            if c is not None and not any(c is seen for seen in configs):  # configs aren't hashable; dedup by identity
+                configs.append(c)
+        for c in configs:
+            if getattr(c, "layer_types", None) is not None:  # hybrid models: keep layer_types aligned to the kept blocks
+                c.layer_types = [getattr(l, "block_type", c.layer_types[0]) for l in keep]
+            c.num_hidden_layers = len(keep)
         return len(keep)
 
 
