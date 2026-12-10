@@ -137,9 +137,32 @@ def template_kwargs(tok):
     return {"enable_thinking": False} if "Qwen3" in str(getattr(tok, "name_or_path", "")) else {}
 
 
+THINK_CLOSE = "<think>\n\n</think>\n\n"  # an empty reasoning block: lets a Qwen3/3.5 thinking model emit its answer directly
+
+
+def _wants_no_think(tok):
+    return "Qwen3" in str(getattr(tok, "name_or_path", ""))
+
+
 def build_prompt(tok, ex):
     msgs, tools = build_messages(ex)
-    return tok.apply_chat_template(msgs, tools=tools, tokenize=False, add_generation_prompt=True, **template_kwargs(tok))
+    p = tok.apply_chat_template(msgs, tools=tools, tokenize=False, add_generation_prompt=True, **template_kwargs(tok))
+    # Qwen3 / Qwen3.5 are hybrid-thinking models. enable_thinking=False is meant to append an empty <think></think> block to
+    # the generation prompt so greedy decoding skips the reasoning trace (which our short caps would otherwise just truncate).
+    # Some Qwen3.5 chat-template versions ignore the flag (verified on the real checkpoint), so if the assistant turn does not
+    # already carry a closed think block, append one at the string level. Deterministic and template-version independent; the
+    # control.py --diag path prints the rendered tail so this can be eyeballed on the real tokenizer before a GPU run.
+    if _wants_no_think(tok):
+        tail = p.rsplit("<|im_start|>assistant", 1)[-1]
+        if "</think>" not in tail:
+            p = p + THINK_CLOSE
+    return p
+
+
+def strip_reasoning(text):
+    """Drop a leading reasoning trace (through the first </think>) if one still leaked into the decoded output."""
+    i = text.find("</think>")
+    return text[i + len("</think>"):].lstrip() if i != -1 else text
 
 
 # ----------------------------------------------------------------------------- model + layer skipping

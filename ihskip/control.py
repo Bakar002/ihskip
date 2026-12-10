@@ -277,6 +277,7 @@ def main(argv=None):
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     ap.add_argument("--bs", type=int, default=50)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--diag", action="store_true", help="tokenizer-only: print the rendered prompt tail + whether a closed think block is present for one example of each requested condition, then exit (no model load)")
     ap.add_argument("--report", metavar="SPLIT", default=None, help="only print the table for this split from --outdir")
     a = ap.parse_args(argv)
     if a.calibrate:
@@ -287,6 +288,18 @@ def main(argv=None):
         return
     if a.report:
         report(a.outdir, a.report, os.path.join(a.outdir, "report"))
+        return
+    if a.diag:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(a.model)
+        built = {k: v for k, v in build_examples(a.splits[0]).items() if any(k.startswith(p) for p in a.conditions)}
+        print(f"DIAG model={a.model} no_think={C._wants_no_think(tok)}")
+        for name, (exp, exs) in list(built.items())[:6]:
+            p = C.build_prompt(tok, exs[0])
+            tail = p.rsplit("<|im_start|>assistant", 1)[-1]
+            print(f"COND {name:16s} expect={exp:7s} has_closed_think={'</think>' in tail}")
+            print("  TAIL " + repr(p[-200:]))
+        print("DIAG_DONE")
         return
     built = {s: {k: v for k, v in build_examples(s).items() if any(k.startswith(p) for p in a.conditions)} for s in a.splits}
     if a.dry_run:

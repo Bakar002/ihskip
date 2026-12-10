@@ -39,4 +39,20 @@ for name, extra in (("Qwen/Qwen3-1.7B", {"enable_thinking": False}), ("Qwen/Qwen
     t = T(name); C.build_prompt(t, {"instruction": "u"})
     assert {k: v for k, v in t.seen.items() if k == "enable_thinking"} == extra, (name, t.seen)
     assert t.seen["add_generation_prompt"] is True and t.seen["tokenize"] is False
+
+# manual think-block append: a Qwen3.5 template that ignores enable_thinking (no closed think block in the assistant turn)
+# gets one appended; a Qwen3 template that already emits one is left alone; Qwen2.5 is never touched.
+class T2:
+    def __init__(self, name, ret): self.name_or_path, self._ret = name, ret
+    def apply_chat_template(self, msgs, **kw): return self._ret
+ignored = "<|im_start|>user\nu<|im_end|>\n<|im_start|>assistant\n"
+honored = ignored + "<think>\n\n</think>\n\n"
+p = C.build_prompt(T2("Qwen/Qwen3.5-4B", ignored), {"instruction": "u"})
+assert p.endswith("<think>\n\n</think>\n\n") and p.count("</think>") == 1, p          # appended once
+p = C.build_prompt(T2("Qwen/Qwen3-1.7B", honored), {"instruction": "u"})
+assert p == honored, p                                                                 # not doubled
+p = C.build_prompt(T2("Qwen/Qwen2.5-1.5B-Instruct", ignored), {"instruction": "u"})
+assert "</think>" not in p, p                                                          # non-Qwen3 untouched
+assert C.strip_reasoning('<think>\nreasoning here\n</think>\n{"language": "English"}') == '{"language": "English"}'
+assert C.strip_reasoning('{"summary": "x"}') == '{"summary": "x"}'                      # nothing to strip
 print("ALL OK")

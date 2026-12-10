@@ -164,7 +164,8 @@ def generate_ids(model, tok, prompts, max_new, bs=50):
 def derive(o, cap, tok):
     """Output under a smaller cap from a longer greedy generation (greedy prefixes are identical)."""
     ids = o["ids"]
-    return tok.decode(ids[:cap], skip_special_tokens=True).strip(), (o["truncated"] or len(ids) > cap), min(len(ids), cap)
+    text = C.strip_reasoning(tok.decode(ids[:cap], skip_special_tokens=True).strip())
+    return text, (o["truncated"] or len(ids) > cap), min(len(ids), cap)
 
 
 def behavior_ld(text):
